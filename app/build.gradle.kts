@@ -10,10 +10,26 @@ android {
         applicationId = "app.soniq.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    flavorDimensions += "mode"
+    productFlavors {
+        create("demo") {
+            dimension = "mode"
+            applicationIdSuffix = ".demo"
+            manifestPlaceholders["label"] = "SONIQ Demo"
+            buildConfigField("boolean", "DEMO", "true")
+            buildConfigField("String", "SERVER_URL", "\"\"")
+        }
+        create("real") {
+            dimension = "mode"
+            manifestPlaceholders["label"] = "SONIQ"
+            buildConfigField("boolean", "DEMO", "false")
+            buildConfigField("String", "SERVER_URL", "\"https://soniq.vampiremart.store/api\"")
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

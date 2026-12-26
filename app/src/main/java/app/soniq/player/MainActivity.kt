@@ -1,18 +1,13 @@
 package app.soniq.player
 
-import android.Manifest
-import android.content.ContentUris
 import android.content.Context
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,18 +30,29 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import android.os.Handler
+import android.os.Looper
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.MediaMetadataRetriever
 import android.util.LruCache
-import android.util.Size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -54,7 +60,7 @@ import androidx.compose.ui.text.font.FontVariation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-data class Song(val id: Long, val title: String, val artist: String, val uri: Uri, val length: Int)
+data class Song(val id: String, val title: String, val artist: String, val uri: Uri, val length: Int, val art: String? = null)
 
 val Night = Color(0xFF050B18)
 val Card = Color(0xFF0A1324)
@@ -62,9 +68,24 @@ val Raised = Color(0xFF15253F)
 val Muted = Color(0xFF9AA8C0)
 val Accents = listOf(Color(0xFF3D91FF), Color(0xFF4CC3FF), Color(0xFF7C4DFF), Color(0xFF6A9E6A), Color(0xFFE0507A))
 
+class ServerError(val code: Int) : Exception(code.toString())
+
+// 350 sample entries that share six short original loops bundled inside the app
+fun demoSongs(context: Context): List<Song> {
+    val first = listOf("Midnight", "Neon", "Golden", "Silent", "Electric", "Ocean", "Paper", "Velvet", "Crimson", "Lunar")
+    val second = listOf("Drive", "Skies", "Echo", "Garden", "Signal", "Rain", "Horizon")
+    val artists = listOf("Demo Aria", "The Placeholders", "Sample Waves", "Mock Avenue", "Test Pilots", "Loop Theory", "Blue Draft")
+    return List(350) { i ->
+        val name = first[i % 10] + " " + second[i / 10 % 7] + if (i >= 70) " ${i / 70 + 1}" else ""
+        Song("demo$i", name, artists[i % 7], Uri.parse("android.resource://${context.packageName}/raw/demo_${i % 6}"), 24000)
+    }
+}
+
 class Player(private val context: Context) {
     private val media = MediaPlayer()
     private val prefs = context.getSharedPreferences("soniq", Context.MODE_PRIVATE)
+    private val main = Handler(Looper.getMainLooper())
+    private var ready = false
     var songs by mutableStateOf(listOf<Song>())
     var current by mutableStateOf<Song?>(null)
     var playing by mutableStateOf(false)
@@ -74,31 +95,118 @@ class Player(private val context: Context) {
     var repeat by mutableStateOf(false)
     var liked by mutableStateOf(prefs.getStringSet("liked", emptySet())!!.toSet())
     var accent by mutableIntStateOf(prefs.getInt("accent", 0))
+    var server by mutableStateOf(BuildConfig.SERVER_URL.ifBlank { prefs.getString("server", "")!! })
+    var token by mutableStateOf(prefs.getString("token", null))
+    var message by mutableStateOf<String?>(null)
+    var busy by mutableStateOf(false)
 
-    fun load() {
-        val found = mutableListOf<Song>()
-        val base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        context.contentResolver.query(base, arrayOf("_id", "title", "artist", "duration"), "is_music != 0", null, "date_added DESC")?.use {
-            while (it.moveToNext()) {
-                val id = it.getLong(0)
-                found += Song(id, it.getString(1) ?: "Unknown", it.getString(2) ?: "Unknown artist", ContentUris.withAppendedId(base, id), it.getInt(3))
+    val signedIn get() = BuildConfig.DEMO || token != null
+
+    private fun request(path: String, body: JSONObject? = null): String {
+        val c = URL(server + path).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 15000
+            c.readTimeout = 20000
+            token?.let { c.setRequestProperty("Authorization", "Bearer $it") }
+            if (body != null) {
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+            }
+            if (c.responseCode !in 200..299) throw ServerError(c.responseCode)
+            return c.inputStream.bufferedReader().use { it.readText() }
+        } finally { c.disconnect() }
+    }
+
+    fun signIn(address: String, email: String, password: String, create: Boolean) {
+        val url = address.trim().trimEnd('/')
+        if (!url.startsWith("https://")) { message = "Server address must start with https://"; return }
+        server = url
+        busy = true
+        message = null
+        thread {
+            val result = runCatching {
+                val reply = request(if (create) "/register" else "/login", JSONObject().put("email", email.trim()).put("password", password))
+                JSONObject(reply).getString("token")
+            }
+            main.post {
+                busy = false
+                result.onSuccess {
+                    token = it
+                    prefs.edit().putString("token", it).putString("server", url).apply()
+                    load()
+                }.onFailure {
+                    message = when ((it as? ServerError)?.code) {
+                        401, 403 -> "Wrong email or password"
+                        409 -> "That email already has an account"
+                        null -> "Can't reach the server"
+                        else -> "Server error ${it.message}"
+                    }
+                }
             }
         }
-        songs = found
     }
+
+    fun signOut() {
+        media.reset()
+        ready = false
+        playing = false
+        current = null
+        songs = emptyList()
+        token = null
+        prefs.edit().remove("token").apply()
+    }
+
+    fun load() {
+        if (BuildConfig.DEMO) { songs = demoSongs(context); return }
+        if (token == null) return
+        busy = true
+        message = null
+        thread {
+            val result = runCatching {
+                val list = JSONArray(request("/songs"))
+                List(list.length()) { i ->
+                    val o = list.getJSONObject(i)
+                    Song(o.getString("id"), o.getString("title"), o.optString("artist", "Unknown artist"),
+                        Uri.parse(URL(URL("$server/"), o.getString("url")).toString()), o.optInt("duration") * 1000,
+                        o.optString("art").takeIf { it.isNotBlank() }?.let { URL(URL("$server/"), it).toString() })
+                }
+            }
+            main.post {
+                busy = false
+                result.onSuccess { songs = it }.onFailure {
+                    if ((it as? ServerError)?.code == 401) signOut()
+                    message = "Couldn't load songs from the server"
+                }
+            }
+        }
+    }
+
+    // Streams the song: nothing is saved as a download
     fun play(song: Song) {
-        playing = runCatching {
-            media.reset()
-            media.setDataSource(context, song.uri)
-            media.prepare()
+        media.reset()
+        ready = false
+        current = song
+        position = 0
+        duration = 0
+        playing = true
+        message = null
+        runCatching {
+            if (song.uri.scheme == "https") {
+                // The login token only goes to our own server, never to another host
+                val own = song.uri.host == Uri.parse(server).host
+                val headers = if (own && token != null) mapOf("Authorization" to "Bearer $token") else emptyMap()
+                media.setDataSource(context, song.uri, headers)
+            } else media.setDataSource(context, song.uri)
+            media.setOnPreparedListener { ready = true; duration = it.duration; if (playing) it.start() }
             media.setOnCompletionListener { if (repeat) play(song) else step(1) }
-            media.start()
-            current = song
-            duration = media.duration
-        }.isSuccess
+            media.setOnErrorListener { _, _, _ -> ready = false; playing = false; message = "Can't play this song"; true }
+            media.prepareAsync()
+        }.onFailure { playing = false; message = "Can't play this song" }
     }
     fun toggle() {
-        if (current == null) return
+        val song = current ?: return
+        if (!ready) { if (!playing) play(song) else playing = false; return }
         if (playing) media.pause() else media.start()
         playing = !playing
     }
@@ -107,10 +215,10 @@ class Player(private val context: Context) {
         val i = songs.indexOfFirst { it.id == current?.id }
         play(if (shuffle) songs.random() else songs[(i + by + songs.size) % songs.size])
     }
-    fun seek(ms: Int) { media.seekTo(ms); position = ms }
-    fun tick() { if (playing) position = media.currentPosition }
+    fun seek(ms: Int) { if (ready) { media.seekTo(ms); position = ms } }
+    fun tick() { if (ready && playing) position = media.currentPosition }
     fun like(song: Song) {
-        val id = song.id.toString()
+        val id = song.id
         liked = if (id in liked) liked - id else liked + id
         prefs.edit().putStringSet("liked", liked).apply()
     }
@@ -156,11 +264,10 @@ val Tabs = listOf("Home" to Icons.Rounded.Home, "Library" to Icons.Rounded.Libra
 fun App(p: Player) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var full by rememberSaveable { mutableStateOf(false) }
-    val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) p.load() }
-    LaunchedEffect(Unit) { ask.launch(permission) }
+    LaunchedEffect(Unit) { p.load() }
     LaunchedEffect(Unit) { while (true) { p.tick(); delay(500) } }
 
+    if (!p.signedIn) { Login(p); return }
     if (full && p.current != null) {
         BackHandler { full = false }
         NowPlaying(p) { full = false }
@@ -218,11 +325,14 @@ fun Section(text: String) = Text(text, color = MaterialTheme.colorScheme.primary
 @Composable
 fun Home(p: Player) {
     var likedOnly by rememberSaveable { mutableStateOf(false) }
-    val liked = p.songs.filter { it.id.toString() in p.liked }
+    val liked = p.songs.filter { it.id in p.liked }
     val list = if (likedOnly) liked else p.songs.take(20)
     val shuffleAll = { if (p.songs.isNotEmpty()) { p.shuffle = true; p.play(p.songs.random()) } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
         item { Title("For you") }
+        if (BuildConfig.DEMO) item { Text("Demo version · sample songs", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, bottom = 12.dp)) }
+        if (p.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
+        p.message?.let { item { Text(it, color = Muted, modifier = Modifier.padding(16.dp)) } }
         p.songs.firstOrNull()?.let { song ->
             item {
                 Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Raised).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -289,31 +399,41 @@ val artCache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap) = value.byteCount
 }
 
-fun loadArt(context: Context, song: Song, px: Int): Bitmap? {
+fun loadArt(song: Song, px: Int): Bitmap? {
     val key = "${song.id}:$px"
     artCache.get(key)?.let { return it }
     return runCatching {
-        if (Build.VERSION.SDK_INT >= 29) {
-            context.contentResolver.loadThumbnail(song.uri, Size(px, px), null)
-        } else {
-            val reader = MediaMetadataRetriever()
-            try {
-                reader.setDataSource(context, song.uri)
-                reader.embeddedPicture?.let { bytes ->
-                    val full = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    Bitmap.createScaledBitmap(full, px, px, true)
-                }
-            } finally { reader.release() }
+        if (BuildConfig.DEMO) demoCover(song, px) else song.art?.let { address ->
+            val bytes = URL(address).openStream().use { it.readBytes() }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val options = BitmapFactory.Options().apply { inSampleSize = maxOf(1, minOf(bounds.outWidth, bounds.outHeight) / px) }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         }
     }.getOrNull()?.also { artCache.put(key, it) }
 }
 
+fun demoCover(song: Song, px: Int): Bitmap {
+    val n = song.id.removePrefix("demo").toInt()
+    val hue = (n * 47 % 360).toFloat()
+    val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.shader = LinearGradient(0f, 0f, px.toFloat(), px.toFloat(),
+        android.graphics.Color.HSVToColor(floatArrayOf(hue, .7f, .9f)),
+        android.graphics.Color.HSVToColor(floatArrayOf((hue + 70) % 360, .8f, .3f)), Shader.TileMode.CLAMP)
+    canvas.drawRect(0f, 0f, px.toFloat(), px.toFloat(), paint)
+    paint.shader = null
+    paint.color = 0x40FFFFFF
+    canvas.drawCircle(px * (.25f + n % 3 * .25f), px * .35f, px * .28f, paint)
+    return bitmap
+}
+
 @Composable
 fun rememberArt(song: Song, px: Int): Bitmap? {
-    val context = LocalContext.current
     val art by produceState<Bitmap?>(null, song.id, px) {
         value = null
-        value = withContext(Dispatchers.IO) { loadArt(context, song, px) }
+        value = withContext(Dispatchers.IO) { loadArt(song, px) }
     }
     return art
 }
@@ -336,7 +456,7 @@ fun Names(song: Song, modifier: Modifier) {
 
 @Composable
 fun LikeButton(p: Player, song: Song) = IconButton({ p.like(song) }) {
-    val on = song.id.toString() in p.liked
+    val on = song.id in p.liked
     Icon(if (on) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Like", tint = if (on) MaterialTheme.colorScheme.primary else Muted)
 }
 
@@ -453,8 +573,35 @@ fun SettingsPage(p: Player) {
             }
         }
         Section("Library")
-        SettingRow("Rescan music", Icons.Rounded.Refresh, "${p.songs.size} songs found") { runCatching { p.load() } }
+        SettingRow("Reload songs", Icons.Rounded.Refresh, "${p.songs.size} songs") { p.load() }
+        if (!BuildConfig.DEMO) {
+            Section("Account")
+            SettingRow("Sign out", Icons.Rounded.Person, p.server) { p.signOut() }
+        }
         Section("System & About")
-        SettingRow("SONIQ 0.1", Icons.Rounded.Info, "Plays music stored on this phone")
+        SettingRow("SONIQ 0.2", Icons.Rounded.Info, if (BuildConfig.DEMO) "Demo with sample songs" else "Streams from your SONIQ server")
+    }
+}
+
+@Composable
+fun Login(p: Player) {
+    var address by rememberSaveable { mutableStateOf(p.server) }
+    var email by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var create by rememberSaveable { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Image(painterResource(R.drawable.ic_cd), null, Modifier.size(96.dp).clip(CircleShape))
+            Text("SONIQ", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+            Text(if (create) "Create your account" else "Sign in to listen", color = Muted)
+            if (BuildConfig.SERVER_URL.isBlank()) OutlinedTextField(address, { address = it }, label = { Text("Server address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+            p.message?.let { Text(it, color = Color(0xFFFF8A8A)) }
+            Button({ p.signIn(address, email, password, create) }, enabled = !p.busy && email.isNotBlank() && password.length >= 6, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text(if (p.busy) "Please wait…" else if (create) "Create account" else "Sign in")
+            }
+            TextButton({ create = !create; p.message = null }) { Text(if (create) "I already have an account" else "Create an account") }
+        }
     }
 }
