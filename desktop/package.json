@@ -9,7 +9,7 @@
   "build": {
     "appId": "app.soniq.desktop",
     "productName": "SONIQ",
-    "files": ["main.js", "preload.js", "index.html", "ui.js", "style.css", "assets/**"],
+    "files": ["main.js", "preload.js", "discord.js", "index.html", "ui.js", "style.css", "assets/**"],
     "win": { "target": "portable" }
   }
 }

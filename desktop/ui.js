@@ -31,6 +31,12 @@ function demoSongs() {
   return Array.from({ length: 350 }, (_, i) => ({ id: `demo${i}`, title: `${a[i % 10]} ${b[Math.floor(i / 10) % 7]}${i >= 70 ? " " + (Math.floor(i / 70) + 1) : ""}`, artist: who[i % 7], url: `assets/demo_${i % 6}.m4a`, duration: 24 }));
 }
 
+// Shown on Discord only while a song is playing, and only if switched on
+const rpcOn = () => { try { return localStorage.getItem("rpc") !== "off"; } catch { return true; } };
+function presence() {
+  soniq.presence?.(rpcOn() && current && !audio.paused ? { title: current.title, artist: current.artist, position: audio.currentTime, duration: audio.duration || current.duration } : null);
+}
+
 function play(song) {
   current = song;
   audio.src = song.url;
@@ -88,6 +94,7 @@ const pages = {
         dot.style.background = c;
         return dot;
       }))),
+      el("div", { className: "card" }, el("b", { textContent: "Discord status" }), el("p", {}, btn(rpcOn() ? "On" : "Off", () => { store("rpc", rpcOn() ? "off" : "on"); presence(); draw(); }))),
       el("div", { className: "card" }, el("b", { textContent: S.demo ? "Demo version with sample songs" : `Signed in as ${S.email}` }), el("p", {}, S.demo ? null : btn("Sign out", async () => { await soniq.logout(); location.reload(); })))];
   },
 };
@@ -121,8 +128,10 @@ $("shuffle").onclick = () => { shuffle = !shuffle; draw(); };
 $("repeat").onclick = () => { repeat = !repeat; draw(); };
 $("volume").oninput = (e) => (audio.volume = e.target.value / 100);
 $("seek").oninput = (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; };
+audio.onplaying = () => { $("play").textContent = "⏸"; presence(); };
 audio.onplay = () => ($("play").textContent = "⏸");
-audio.onpause = () => ($("play").textContent = "▶");
+audio.onseeked = presence;
+audio.onpause = () => { $("play").textContent = "▶"; presence(); };
 audio.onended = () => (repeat ? play(current) : step(1));
 audio.ontimeupdate = () => {
   $("pos").textContent = time(audio.currentTime);

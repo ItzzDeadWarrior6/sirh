@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, net, safeStorage, session, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
+const { presence } = require("./discord");
 const DEMO = require("./package.json").soniqMode === "demo";
 const API = "https://soniq.vampiremart.store/api";
 const ORIGIN = new URL(API).origin;
@@ -51,6 +52,7 @@ ipcMain.handle("buy", async (_, method) => {
   pay.loadURL(r.json.url);
   return "";
 });
+ipcMain.handle("presence", (_, song) => presence(song));
 ipcMain.handle("status", async () => {
   if (data.order) {
     const r = await api(`/status?order=${encodeURIComponent(data.order)}`).catch(() => null);
