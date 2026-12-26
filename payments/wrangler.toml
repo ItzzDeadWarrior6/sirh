@@ -1,0 +1,24 @@
+name = "soniq-payments"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Only these paths go to the Worker; the rest of /api stays on your server
+routes = [
+  { pattern = "soniq.vampiremart.store/api/checkout", zone_name = "vampiremart.store" },
+  { pattern = "soniq.vampiremart.store/api/status*", zone_name = "vampiremart.store" },
+  { pattern = "soniq.vampiremart.store/api/webhook/*", zone_name = "vampiremart.store" },
+  { pattern = "soniq.vampiremart.store/api/premium*", zone_name = "vampiremart.store" },
+]
+
+# Create with: npx wrangler kv namespace create SONIQ, then paste the id
+[[kv_namespaces]]
+binding = "SONIQ"
+id = "PASTE_KV_ID_HERE"
+
+[vars]
+PRICE_INR = ""
+PRICE_USD = ""
+ATLOS_MERCHANT_ID = ""
+
+# Secrets, set with: npx wrangler secret put NAME
+# FAM_API_KEY, ATLOS_API_SECRET, ADMIN_KEY

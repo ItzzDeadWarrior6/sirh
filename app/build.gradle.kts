@@ -10,7 +10,7 @@ android {
         applicationId = "app.soniq.player"
         minSdk = 26
         targetSdk = 35
-        buildConfigField("String", "PAYMENTS_URL", "\"${System.getenv("PAYMENTS_URL") ?: ""}\"")
+        buildConfigField("String", "PAYMENTS_URL", "\"${System.getenv("PAYMENTS_URL")?.takeIf { it.isNotBlank() } ?: "https://soniq.vampiremart.store/api"}\"")
         buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"${System.getenv("SPOTIFY_CLIENT_ID") ?: ""}\"")
         buildConfigField("String", "SPOTIFY_REDIRECT", "\"https://itzzdeadwarrior6.github.io/sirh/callback.html\"")
         versionCode = 4

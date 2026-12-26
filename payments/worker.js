@@ -32,7 +32,7 @@ async function checkout(request, env) {
   const { email, method } = await request.json().catch(() => ({}));
   if (!/^\S+@\S+\.\S+$/.test(email || "")) return json({ error: "Sign in with email first" }, 400);
   const user = email.toLowerCase();
-  const origin = new URL(request.url).origin;
+  const base = `${new URL(request.url).origin}/api`;
 
   if (method === "upi") {
     const amount = Number(env.PRICE_INR);
@@ -40,7 +40,7 @@ async function checkout(request, env) {
     const reply = await fetch("https://famgateway.in/api/create-order", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Api-Key": env.FAM_API_KEY },
-      body: JSON.stringify({ amount, customer_email: user, webhook_url: `${origin}/webhook/famgateway` }),
+      body: JSON.stringify({ amount, customer_email: user, webhook_url: `${base}/webhook/famgateway` }),
     });
     const body = await reply.json().catch(() => ({}));
     if (body.status !== "success") return json({ error: "UPI checkout failed" }, 502);
@@ -57,7 +57,7 @@ async function checkout(request, env) {
       method: "POST",
       headers: { "Content-Type": "application/json", ApiSecret: env.ATLOS_API_SECRET },
       body: JSON.stringify({ MerchantId: env.ATLOS_MERCHANT_ID, OrderId: id, OrderAmount: amount, OrderCurrency: "USD",
-        UserEmail: user, Memo: "SONIQ Premium, 30 days", PostbackUrl: `${origin}/webhook/atlos` }),
+        UserEmail: user, Memo: "SONIQ Premium, 30 days", PostbackUrl: `${base}/webhook/atlos` }),
     });
     const body = await reply.json().catch(() => ({}));
     if (!body.PaymentLink) return json({ error: "Crypto checkout failed" }, 502);
@@ -107,12 +107,14 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const post = request.method === "POST";
-    if (post && url.pathname === "/checkout") return checkout(request, env);
-    if (post && url.pathname === "/webhook/famgateway") return famWebhook(request, env);
-    if (post && url.pathname === "/webhook/atlos") return atlosWebhook(request, env);
-    if (url.pathname === "/status") return status(url, env);
+    // Served under https://soniq.vampiremart.store/api
+    const path = url.pathname.replace(/^\/api(?=\/)/, "");
+    if (post && path === "/checkout") return checkout(request, env);
+    if (post && path === "/webhook/famgateway") return famWebhook(request, env);
+    if (post && path === "/webhook/atlos") return atlosWebhook(request, env);
+    if (path === "/status") return status(url, env);
     // For your music server only: is this user premium?
-    if (url.pathname === "/premium") {
+    if (path === "/premium") {
       if (!env.ADMIN_KEY || request.headers.get("X-Admin-Key") !== env.ADMIN_KEY) return json({ error: "forbidden" }, 403);
       const until = Number(await env.SONIQ.get(`premium:${(url.searchParams.get("email") || "").toLowerCase()}`)) || 0;
       return json({ premium: until > Date.now(), until });
