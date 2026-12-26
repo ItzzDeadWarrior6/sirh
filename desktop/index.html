@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; media-src 'self' https:; style-src 'self' 'unsafe-inline'">
+<title>SONIQ</title>
+<link rel="stylesheet" href="style.css">
+<header><button id="menu" title="Collapse sidebar">☰</button><b style="letter-spacing:3px;margin-right:110px">SONIQ</b><input id="search" placeholder="Search   (Ctrl F)"></header>
+<nav id="side"></nav>
+<main id="page"></main>
+<footer>
+  <div id="now"></div>
+  <div id="center">
+    <div><button id="shuffle" title="Shuffle">⇄</button><button id="prev" title="Previous">⏮</button><button id="play" title="Play or pause">▶</button><button id="next" title="Next">⏭</button><button id="repeat" title="Repeat">↻</button></div>
+    <div><span id="pos">0:00</span><input id="seek" type="range" min="0" max="1000" value="0"><span id="dur">0:00</span></div>
+  </div>
+  <div id="right">🔊<input id="volume" type="range" min="0" max="100" value="100"></div>
+</footer>
+<section id="login" hidden></section>
+<script src="ui.js"></script>
