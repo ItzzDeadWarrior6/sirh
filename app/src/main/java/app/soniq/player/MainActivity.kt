@@ -100,6 +100,7 @@ class Player(private val context: Context) {
     var server by mutableStateOf(BuildConfig.SERVER_URL.ifBlank { prefs.getString("server", "")!! })
     var token by mutableStateOf(prefs.getString("token", null))
     var message by mutableStateOf<String?>(null)
+    var email by mutableStateOf(prefs.getString("email", "")!!)
     var busy by mutableStateOf(false)
 
     val signedIn get() = BuildConfig.DEMO || token != null
@@ -135,7 +136,8 @@ class Player(private val context: Context) {
                 busy = false
                 result.onSuccess {
                     token = it
-                    prefs.edit().putString("token", it).putString("server", url).apply()
+                    prefs.edit().putString("token", it).putString("server", url).putString("email", email.trim()).apply()
+                    this.email = email.trim()
                     load()
                 }.onFailure {
                     message = when ((it as? ServerError)?.code) {
@@ -231,12 +233,14 @@ class Player(private val context: Context) {
 class MainActivity : ComponentActivity() {
     private lateinit var player: Player
     private lateinit var spotify: Spotify
+    private lateinit var premium: Premium
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         player = Player(applicationContext)
         spotify = Spotify(applicationContext)
         if (savedInstanceState == null) spotify.finish(intent?.data)
         spotify.load()
+        premium = Premium(applicationContext)
         setContent {
             val base = Typography()
             MaterialTheme(
@@ -250,7 +254,7 @@ class MainActivity : ComponentActivity() {
                     labelMedium = base.labelMedium.copy(fontFamily = Figtree)
                 )
             ) {
-                Surface(color = Night, contentColor = Color.White) { App(player, spotify) }
+                Surface(color = Night, contentColor = Color.White) { App(player, spotify, premium) }
             }
         }
     }
@@ -268,14 +272,14 @@ val Figtree = FontFamily(
 val Tabs = listOf("Home" to Icons.Rounded.Home, "Library" to Icons.Rounded.LibraryMusic, "Settings" to Icons.Rounded.Settings)
 
 @Composable
-fun App(p: Player, sp: Spotify) {
+fun App(p: Player, sp: Spotify, pay: Premium) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var full by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { p.load() }
     LaunchedEffect(Unit) { while (true) { p.tick(); delay(500) } }
 
     if (!p.signedIn && !sp.connected) { Login(p, sp); return }
-    val tabs = if (BuildConfig.DEMO) Tabs else Tabs + ("Spotify" to Icons.Rounded.QueueMusic)
+    val tabs = if (BuildConfig.DEMO) Tabs else Tabs + ("Spotify" to Icons.Rounded.QueueMusic) + ("Premium" to Icons.Rounded.Star)
     if (full && p.current != null) {
         BackHandler { full = false }
         NowPlaying(p) { full = false }
@@ -291,7 +295,8 @@ fun App(p: Player, sp: Spotify) {
                         0 -> Home(p)
                         1 -> Library(p)
                         3 -> SpotifyPage(sp)
-                        else -> SettingsPage(p, sp)
+                        4 -> PremiumPage(pay, if (p.token != null) p.email else "")
+                        else -> SettingsPage(p, sp, pay)
                     }
                 }
             }
@@ -570,7 +575,7 @@ fun SettingRow(name: String, icon: ImageVector, detail: String, onClick: (() -> 
 }
 
 @Composable
-fun SettingsPage(p: Player, sp: Spotify) {
+fun SettingsPage(p: Player, sp: Spotify, pay: Premium) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Title("Settings")
         Section("Appearance")
@@ -586,7 +591,7 @@ fun SettingsPage(p: Player, sp: Spotify) {
         SettingRow("Reload songs", Icons.Rounded.Refresh, "${p.songs.size} songs") { p.load() }
         if (!BuildConfig.DEMO) {
             Section("Account")
-            SettingRow("Sign out", Icons.Rounded.Person, "Sign out of SONIQ and Spotify") { sp.signOut(); p.signOut() }
+            SettingRow("Sign out", Icons.Rounded.Person, "Sign out of SONIQ and Spotify") { sp.signOut(); pay.clear(); p.signOut() }
         }
         Section("System & About")
         SettingRow("SONIQ 0.2", Icons.Rounded.Info, if (BuildConfig.DEMO) "Demo with sample songs" else "Streams from your SONIQ server")

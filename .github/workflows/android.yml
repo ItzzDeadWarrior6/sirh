@@ -17,6 +17,7 @@ jobs:
       - run: gradle :app:assembleDemoDebug :app:assembleRealDebug
         env:
           SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
+          PAYMENTS_URL: ${{ vars.PAYMENTS_URL }}
       - uses: actions/upload-artifact@v4
         with:
           name: SONIQ-demo-apk
