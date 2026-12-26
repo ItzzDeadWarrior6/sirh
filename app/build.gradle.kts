@@ -10,8 +10,10 @@ android {
         applicationId = "app.soniq.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2"
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"${System.getenv("SPOTIFY_CLIENT_ID") ?: ""}\"")
+        buildConfigField("String", "SPOTIFY_REDIRECT", "\"https://itzzdeadwarrior6.github.io/sirh/callback.html\"")
+        versionCode = 3
+        versionName = "0.3"
     }
     buildFeatures { compose = true; buildConfig = true }
     flavorDimensions += "mode"
@@ -20,12 +22,14 @@ android {
             dimension = "mode"
             applicationIdSuffix = ".demo"
             manifestPlaceholders["label"] = "SONIQ Demo"
+            manifestPlaceholders["scheme"] = "soniqdemo"
             buildConfigField("boolean", "DEMO", "true")
             buildConfigField("String", "SERVER_URL", "\"\"")
         }
         create("real") {
             dimension = "mode"
             manifestPlaceholders["label"] = "SONIQ"
+            manifestPlaceholders["scheme"] = "soniq"
             buildConfigField("boolean", "DEMO", "false")
             buildConfigField("String", "SERVER_URL", "\"https://soniq.vampiremart.store/api\"")
         }

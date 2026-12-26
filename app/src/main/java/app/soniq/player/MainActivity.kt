@@ -1,6 +1,7 @@
 package app.soniq.player
 
 import android.content.Context
+import android.content.Intent
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,9 +64,9 @@ import kotlinx.coroutines.withContext
 
 data class Song(val id: String, val title: String, val artist: String, val uri: Uri, val length: Int, val art: String? = null)
 
-val Night = Color(0xFF050B18)
-val Card = Color(0xFF0A1324)
-val Raised = Color(0xFF15253F)
+val Night = Color(0xFF000000)
+val Card = Color(0xFF09090B)
+val Raised = Color(0xFF16171B)
 val Muted = Color(0xFF9AA8C0)
 val Accents = listOf(Color(0xFF3D91FF), Color(0xFF4CC3FF), Color(0xFF7C4DFF), Color(0xFF6A9E6A), Color(0xFFE0507A))
 
@@ -228,9 +230,13 @@ class Player(private val context: Context) {
 
 class MainActivity : ComponentActivity() {
     private lateinit var player: Player
+    private lateinit var spotify: Spotify
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         player = Player(applicationContext)
+        spotify = Spotify(applicationContext)
+        if (savedInstanceState == null) spotify.finish(intent?.data)
+        spotify.load()
         setContent {
             val base = Typography()
             MaterialTheme(
@@ -244,10 +250,11 @@ class MainActivity : ComponentActivity() {
                     labelMedium = base.labelMedium.copy(fontFamily = Figtree)
                 )
             ) {
-                Surface(color = Night, contentColor = Color.White) { App(player) }
+                Surface(color = Night, contentColor = Color.White) { App(player, spotify) }
             }
         }
     }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); spotify.finish(intent.data) }
     override fun onDestroy() { player.release(); super.onDestroy() }
 }
 
@@ -261,13 +268,14 @@ val Figtree = FontFamily(
 val Tabs = listOf("Home" to Icons.Rounded.Home, "Library" to Icons.Rounded.LibraryMusic, "Settings" to Icons.Rounded.Settings)
 
 @Composable
-fun App(p: Player) {
+fun App(p: Player, sp: Spotify) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var full by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { p.load() }
     LaunchedEffect(Unit) { while (true) { p.tick(); delay(500) } }
 
-    if (!p.signedIn) { Login(p); return }
+    if (!p.signedIn && !sp.connected) { Login(p, sp); return }
+    val tabs = if (BuildConfig.DEMO) Tabs else Tabs + ("Spotify" to Icons.Rounded.QueueMusic)
     if (full && p.current != null) {
         BackHandler { full = false }
         NowPlaying(p) { full = false }
@@ -277,18 +285,19 @@ fun App(p: Player) {
         val wide = maxWidth >= 700.dp
         Column {
             Row(Modifier.weight(1f)) {
-                if (wide) Sidebar(tab) { tab = it }
+                if (wide) Sidebar(tabs, tab) { tab = it }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     when (tab) {
                         0 -> Home(p)
                         1 -> Library(p)
-                        else -> SettingsPage(p)
+                        3 -> SpotifyPage(sp)
+                        else -> SettingsPage(p, sp)
                     }
                 }
             }
             p.current?.let { MiniPlayer(p, it, wide) { full = true } }
             if (!wide) NavigationBar(containerColor = Card, windowInsets = WindowInsets(0)) {
-                Tabs.forEachIndexed { i, (name, icon) ->
+                tabs.forEachIndexed { i, (name, icon) ->
                     NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, name) }, label = { Text(name) })
                 }
             }
@@ -297,10 +306,10 @@ fun App(p: Player) {
 }
 
 @Composable
-fun Sidebar(tab: Int, pick: (Int) -> Unit) {
+fun Sidebar(tabs: List<Pair<String, ImageVector>>, tab: Int, pick: (Int) -> Unit) {
     Column(Modifier.width(220.dp).fillMaxHeight().background(Card).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("SONIQ", fontWeight = FontWeight.Bold, letterSpacing = 3.sp, modifier = Modifier.padding(12.dp))
-        Tabs.forEachIndexed { i, (name, icon) ->
+        tabs.forEachIndexed { i, (name, icon) ->
             val on = tab == i
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) Raised else Color.Transparent).clickable { pick(i) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, null, tint = if (on) MaterialTheme.colorScheme.primary else Muted)
@@ -332,6 +341,7 @@ fun Home(p: Player) {
         item { Title("For you") }
         if (BuildConfig.DEMO) item { Text("Demo version · sample songs", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, bottom = 12.dp)) }
         if (p.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
+        if (!p.signedIn) item { Text("Spotify is connected. To play SONIQ songs, sign out in Settings and sign in with email.", color = Muted, modifier = Modifier.padding(16.dp)) }
         p.message?.let { item { Text(it, color = Muted, modifier = Modifier.padding(16.dp)) } }
         p.songs.firstOrNull()?.let { song ->
             item {
@@ -560,7 +570,7 @@ fun SettingRow(name: String, icon: ImageVector, detail: String, onClick: (() -> 
 }
 
 @Composable
-fun SettingsPage(p: Player) {
+fun SettingsPage(p: Player, sp: Spotify) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Title("Settings")
         Section("Appearance")
@@ -576,7 +586,7 @@ fun SettingsPage(p: Player) {
         SettingRow("Reload songs", Icons.Rounded.Refresh, "${p.songs.size} songs") { p.load() }
         if (!BuildConfig.DEMO) {
             Section("Account")
-            SettingRow("Sign out", Icons.Rounded.Person, p.server) { p.signOut() }
+            SettingRow("Sign out", Icons.Rounded.Person, "Sign out of SONIQ and Spotify") { sp.signOut(); p.signOut() }
         }
         Section("System & About")
         SettingRow("SONIQ 0.2", Icons.Rounded.Info, if (BuildConfig.DEMO) "Demo with sample songs" else "Streams from your SONIQ server")
@@ -584,7 +594,8 @@ fun SettingsPage(p: Player) {
 }
 
 @Composable
-fun Login(p: Player) {
+fun Login(p: Player, sp: Spotify) {
+    val context = LocalContext.current
     var address by rememberSaveable { mutableStateOf(p.server) }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -601,6 +612,8 @@ fun Login(p: Player) {
             Button({ p.signIn(address, email, password, create) }, enabled = !p.busy && email.isNotBlank() && password.length >= 6, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                 Text(if (p.busy) "Please wait…" else if (create) "Create account" else "Sign in")
             }
+            OutlinedButton({ sp.signIn(context) }, Modifier.fillMaxWidth().height(52.dp)) { Text("Continue with Spotify", color = Color.White) }
+            sp.message?.let { Text(it, color = Muted) }
             TextButton({ create = !create; p.message = null }) { Text(if (create) "I already have an account" else "Create an account") }
         }
     }

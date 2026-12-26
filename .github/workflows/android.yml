@@ -15,6 +15,8 @@ jobs:
         with:
           gradle-version: "8.9"
       - run: gradle :app:assembleDemoDebug :app:assembleRealDebug
+        env:
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
       - uses: actions/upload-artifact@v4
         with:
           name: SONIQ-demo-apk
